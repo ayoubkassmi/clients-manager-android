@@ -1,0 +1,116 @@
+name: Build Clients Manager APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/assets app/src/main/java/com/example/clientsmanager
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = "ClientsManager"
+          include(":app")
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.example.clientsmanager'
+              compileSdk 35
+              defaultConfig { applicationId 'com.example.clientsmanager'; minSdk 23; targetSdk 35; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Clients Manager" android:allowBackup="false" android:usesCleartextTraffic="false">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/example/clientsmanager/MainActivity.java <<'EOF'
+          package com.example.clientsmanager;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          public class MainActivity extends Activity {
+            WebView web;
+            class Bridge {
+              @JavascriptInterface public void copyText(String value) {
+                ClipboardManager cm=(ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("copied", value));
+              }
+            }
+            @Override public void onCreate(Bundle b) {
+              super.onCreate(b);
+              web=new WebView(this); setContentView(web);
+              WebSettings s=web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+              web.addJavascriptInterface(new Bridge(),"Android");
+              web.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                  Uri u=request.getUrl();
+                  if ("tel".equals(u.getScheme())) { startActivity(new Intent(Intent.ACTION_DIAL,u)); return true; }
+                  return false;
+                }
+                @Override public boolean shouldOverrideUrlLoading(WebView view,String url) {
+                  if(url.startsWith("tel:")){startActivity(new Intent(Intent.ACTION_DIAL,Uri.parse(url)));return true;}
+                  return false;
+                }
+              });
+              web.loadUrl("file:///android_asset/index.html");
+            }
+            @Override public void onBackPressed() { if(web!=null && web.canGoBack()) web.goBack(); else super.onBackPressed(); }
+          }
+          EOF
+          echo 'PCFkb2N0eXBlIGh0bWw+CjxodG1sIGxhbmc9ImFyIiBkaXI9InJ0bCI+CjxoZWFkPgo8bWV0YSBjaGFyc2V0PSJ1dGYtOCI+CjxtZXRhIG5hbWU9InZpZXdwb3J0IiBjb250ZW50PSJ3aWR0aD1kZXZpY2Utd2lkdGgsaW5pdGlhbC1zY2FsZT0xLG1heGltdW0tc2NhbGU9MSx1c2VyLXNjYWxhYmxlPW5vIj4KPG1ldGEgbmFtZT0idGhlbWUtY29sb3IiIGNvbnRlbnQ9IiMxNDI0M2IiPgo8dGl0bGU+Q2xpZW50cyBNYW5hZ2VyPC90aXRsZT4KPHN0eWxlPgo6cm9vdHstLWJnOiNmM2Y1Zjk7LS1jYXJkOiNmZmY7LS1pbms6IzE3MjAzMzstLW11dGVkOiM3NzgxOTc7LS1saW5lOiNlNmVhZjE7LS1uYXZ5OiMxNDI0M2I7LS1ibHVlOiMzMjY4ZDg7LS1zb2Z0OiNlZGYzZmY7LS1ncmVlbjojMTY4NDViOy0tcmVkOiNjMzNkNGJ9Cip7Ym94LXNpemluZzpib3JkZXItYm94fWJvZHl7bWFyZ2luOjA7YmFja2dyb3VuZDp2YXIoLS1iZyk7Zm9udC1mYW1pbHk6c3lzdGVtLXVpLC1hcHBsZS1zeXN0ZW0sIlNlZ29lIFVJIixBcmlhbCxzYW5zLXNlcmlmO2NvbG9yOnZhcigtLWluayl9CmJ1dHRvbixpbnB1dHtmb250OmluaGVyaXR9YnV0dG9ue2N1cnNvcjpwb2ludGVyO2JvcmRlcjowfS5hcHB7bWF4LXdpZHRoOjc2MHB4O21hcmdpbjphdXRvO21pbi1oZWlnaHQ6MTAwdmg7cGFkZGluZzoyMHB4IDE2cHggMzZweH0KLnRvcHtkaXNwbGF5OmZsZXg7YWxpZ24taXRlbXM6Y2VudGVyO2p1c3RpZnktY29udGVudDpzcGFjZS1iZXR3ZWVuO21hcmdpbjo0cHggMCAyMHB4fS5icmFuZCBoMXtmb250LXNpemU6MjVweDttYXJnaW46MDtmb250LXdlaWdodDo4NTB9LmJyYW5kIHB7bWFyZ2luOjNweCAwIDA7Y29sb3I6dmFyKC0tbXV0ZWQpO2ZvbnQtc2l6ZToxMnB4fQouYWRke2JhY2tncm91bmQ6dmFyKC0tbmF2eSk7Y29sb3I6I2ZmZjtib3JkZXItcmFkaXVzOjE0cHg7cGFkZGluZzoxMnB4IDE1cHg7Zm9udC13ZWlnaHQ6NzAwfS5zZWFyY2h7d2lkdGg6MTAwJTtib3JkZXI6MXB4IHNvbGlkIHZhcigtLWxpbmUpO2JhY2tncm91bmQ6I2ZmZjtib3JkZXItcmFkaXVzOjE1cHg7cGFkZGluZzoxNHB4IDE2cHg7b3V0bGluZTpub25lO21hcmdpbi1ib3R0b206MTdweH0KLmNvdW50e2ZvbnQtc2l6ZToxMnB4O2NvbG9yOnZhcigtLW11dGVkKTttYXJnaW46MCAycHggMTJweH0uY2FyZHN7ZGlzcGxheTpncmlkO2dyaWQtdGVtcGxhdGUtY29sdW1uczpyZXBlYXQoMixtaW5tYXgoMCwxZnIpKTtnYXA6MTJweH0KLmNsaWVudC1jYXJke2JhY2tncm91bmQ6dmFyKC0tY2FyZCk7Ym9yZGVyOjFweCBzb2xpZCB2YXIoLS1saW5lKTtib3JkZXItcmFkaXVzOjE4cHg7cGFkZGluZzoxNnB4O3RleHQtYWxpZ246cmlnaHQ7Ym94LXNoYWRvdzowIDhweCAyNHB4ICMxNDI0M2IxMjttaW4taGVpZ2h0OjEwMHB4fQouYXZhdGFye3dpZHRoOjQwcHg7aGVpZ2h0OjQwcHg7Ym9yZGVyLXJhZGl1czoxM3B4O2JhY2tncm91bmQ6dmFyKC0tc29mdCk7ZGlzcGxheTpncmlkO3BsYWNlLWl0ZW1zOmNlbnRlcjtjb2xvcjp2YXIoLS1ibHVlKTtmb250LXNpemU6MjBweDttYXJnaW4tYm90dG9tOjEycHh9Ci5jbGllbnQtY2FyZCBzdHJvbmd7ZGlzcGxheTpibG9jaztmb250LXNpemU6MTRweDtsaW5lLWhlaWdodDoxLjU7ZGlyZWN0aW9uOmx0cjt0ZXh0LWFsaWduOnJpZ2h0O292ZXJmbG93LXdyYXA6YW55d2hlcmV9Ci5lbXB0eXtncmlkLWNvbHVtbjoxLy0xO2JhY2tncm91bmQ6I2ZmZjtib3JkZXI6MXB4IGRhc2hlZCAjY2JkM2UxO2JvcmRlci1yYWRpdXM6MThweDtwYWRkaW5nOjMwcHg7dGV4dC1hbGlnbjpjZW50ZXI7Y29sb3I6dmFyKC0tbXV0ZWQpfQouc2NyZWVue2Rpc3BsYXk6bm9uZX0uc2NyZWVuLmFjdGl2ZXtkaXNwbGF5OmJsb2NrfS5iYWNre2JhY2tncm91bmQ6dHJhbnNwYXJlbnQ7Y29sb3I6dmFyKC0taW5rKTtwYWRkaW5nOjhweCAwO2ZvbnQtd2VpZ2h0OjcwMH0KLnByb2ZpbGUtaGVhZHtkaXNwbGF5OmZsZXg7YWxpZ24taXRlbXM6Y2VudGVyO2p1c3RpZnktY29udGVudDpzcGFjZS1iZXR3ZWVuO21hcmdpbi1ib3R0b206MTVweH0ucHJvZmlsZS1oZWFkIGgye2ZvbnQtc2l6ZToyMHB4O21hcmdpbjowfQoucGFuZWx7YmFja2dyb3VuZDojZmZmO2JvcmRlcjoxcHggc29saWQgdmFyKC0tbGluZSk7Ym9yZGVyLXJhZGl1czoxOHB4O3BhZGRpbmc6MTZweDttYXJnaW4tYm90dG9tOjEzcHg7Ym94LXNoYWRvdzowIDhweCAyNHB4ICMxNDI0M2IxMn0KLnRvcGRhdGF7ZGlzcGxheTpncmlkO2dyaWQtdGVtcGxhdGUtY29sdW1uczoxZnIgMWZyO2dhcDoxMnB4fS5maWVsZC1sYWJlbHtmb250LXNpemU6MTFweDtjb2xvcjp2YXIoLS1tdXRlZCk7bWFyZ2luLWJvdHRvbTo3cHh9Ci5maWVsZC12YWx1ZXtmb250LXNpemU6MjBweDtmb250LXdlaWdodDo4MDA7ZGlyZWN0aW9uOmx0cjt0ZXh0LWFsaWduOnJpZ2h0fS5rZXl3b3Jke2JvcmRlci10b3A6MXB4IHNvbGlkIHZhcigtLWxpbmUpO21hcmdpbi10b3A6MTNweDtwYWRkaW5nLXRvcDoxMnB4O2ZvbnQtd2VpZ2h0Ojc1MH0KLmluZm8tcm93e2Rpc3BsYXk6ZmxleDtqdXN0aWZ5LWNvbnRlbnQ6c3BhY2UtYmV0d2VlbjthbGlnbi1pdGVtczpjZW50ZXI7Z2FwOjEycHg7cGFkZGluZzoxMnB4IDA7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgdmFyKC0tbGluZSl9Ci5pbmZvLXJvdzpsYXN0LWNoaWxke2JvcmRlci1ib3R0b206MDtwYWRkaW5nLWJvdHRvbTowfS5pbmZvLXJvdzpmaXJzdC1jaGlsZHtwYWRkaW5nLXRvcDowfS5pbmZvLXRleHR7bWluLXdpZHRoOjB9LmluZm8tdGV4dCAuZmllbGQtbGFiZWx7bWFyZ2luLWJvdHRvbTo1cHh9Ci52YWx1ZXtmb250LXNpemU6MTVweDtmb250LXdlaWdodDo3NTA7ZGlyZWN0aW9uOmx0cjt0ZXh0LWFsaWduOnJpZ2h0O292ZXJmbG93LXdyYXA6YW55d2hlcmV9Ci5jb3B5LC5jYWxse2ZsZXgtc2hyaW5rOjA7Ym9yZGVyLXJhZGl1czoxMXB4O3BhZGRpbmc6OXB4IDEycHg7Zm9udC1zaXplOjEycHg7Zm9udC13ZWlnaHQ6ODAwfS5jb3B5e2JhY2tncm91bmQ6dmFyKC0tc29mdCk7Y29sb3I6dmFyKC0tYmx1ZSl9LmNhbGx7YmFja2dyb3VuZDojZTlmN2YwO2NvbG9yOnZhcigtLWdyZWVuKTt0ZXh0LWRlY29yYXRpb246bm9uZX0KLmFjdGlvbnN7ZGlzcGxheTpmbGV4O2dhcDo5cHh9LnNlY29uZGFyeSwuZGFuZ2Vye3BhZGRpbmc6MTJweDtib3JkZXItcmFkaXVzOjEycHg7ZmxleDoxO2ZvbnQtd2VpZ2h0Ojc1MH0uc2Vjb25kYXJ5e2JhY2tncm91bmQ6I2VkZjBmNTtjb2xvcjojMzQ0MDU0fS5kYW5nZXJ7YmFja2dyb3VuZDojZmZmMGYxO2NvbG9yOnZhcigtLXJlZCl9Ci5tb2RhbC13cmFwe2Rpc3BsYXk6bm9uZTtwb3NpdGlvbjpmaXhlZDtpbnNldDowO2JhY2tncm91bmQ6IzBjMTQyNGE2O3otaW5kZXg6NTthbGlnbi1pdGVtczpmbGV4LWVuZDtqdXN0aWZ5LWNvbnRlbnQ6Y2VudGVyO3BhZGRpbmc6MTJweH0ubW9kYWwtd3JhcC5vcGVue2Rpc3BsYXk6ZmxleH0KLm1vZGFse2JhY2tncm91bmQ6I2ZmZjtib3JkZXItcmFkaXVzOjIycHggMjJweCAxNnB4IDE2cHg7cGFkZGluZzoyMHB4O3dpZHRoOm1pbigxMDAlLDYwMHB4KTttYXgtaGVpZ2h0Ojkydmg7b3ZlcmZsb3c6YXV0b30ubW9kYWwgaDJ7Zm9udC1zaXplOjE5cHg7bWFyZ2luOjAgMCAxNXB4fQouZm9ybS1ncmlke2Rpc3BsYXk6Z3JpZDtncmlkLXRlbXBsYXRlLWNvbHVtbnM6MWZyIDFmcjtnYXA6MTFweH0uZm9ybS1maWVsZHtkaXNwbGF5OmZsZXg7ZmxleC1kaXJlY3Rpb246Y29sdW1uO2dhcDo2cHh9LmZvcm0tZmllbGQuZnVsbHtncmlkLWNvbHVtbjoxLy0xfQouZm9ybS1maWVsZCBsYWJlbHtmb250LXNpemU6MTJweDtjb2xvcjp2YXIoLS1tdXRlZCl9LmZvcm0tZmllbGQgaW5wdXR7d2lkdGg6MTAwJTtib3JkZXI6MXB4IHNvbGlkIHZhcigtLWxpbmUpO2JvcmRlci1yYWRpdXM6MTJweDtwYWRkaW5nOjEycHg7b3V0bGluZTpub25lO21pbi13aWR0aDowfQoubW9kYWwtYWN0aW9uc3tkaXNwbGF5OmZsZXg7Z2FwOjlweDttYXJnaW4tdG9wOjE3cHh9LnNhdmV7ZmxleDoxO2JhY2tncm91bmQ6dmFyKC0tbmF2eSk7Y29sb3I6I2ZmZjtib3JkZXItcmFkaXVzOjEycHg7cGFkZGluZzoxM3B4O2ZvbnQtd2VpZ2h0OjgwMH0KLmNhbmNlbHtiYWNrZ3JvdW5kOiNlZGYwZjU7Y29sb3I6IzM0NDA1NDtib3JkZXItcmFkaXVzOjEycHg7cGFkZGluZzoxM3B4O2ZvbnQtd2VpZ2h0Ojc1MH0KLnRvYXN0e3Bvc2l0aW9uOmZpeGVkO2JvdHRvbToyMnB4O2xlZnQ6NTAlO3RyYW5zZm9ybTp0cmFuc2xhdGVYKC01MCUpO2JhY2tncm91bmQ6IzE3MjAzMztjb2xvcjojZmZmO3BhZGRpbmc6MTFweCAxNnB4O2JvcmRlci1yYWRpdXM6MTJweDtmb250LXNpemU6MTNweDtvcGFjaXR5OjA7cG9pbnRlci1ldmVudHM6bm9uZTt0cmFuc2l0aW9uOi4yczt6LWluZGV4OjEwfS50b2FzdC5zaG93e29wYWNpdHk6MX0KQG1lZGlhKG1pbi13aWR0aDo2MDBweCl7LmNhcmRze2dyaWQtdGVtcGxhdGUtY29sdW1uczpyZXBlYXQoMyxtaW5tYXgoMCwxZnIpKX0ubW9kYWwtd3JhcHthbGlnbi1pdGVtczpjZW50ZXJ9Lm1vZGFse2JvcmRlci1yYWRpdXM6MjJweH19Cjwvc3R5bGU+PC9oZWFkPgo8Ym9keT48bWFpbiBjbGFzcz0iYXBwIj4KPHNlY3Rpb24gaWQ9ImhvbWUiIGNsYXNzPSJzY3JlZW4gYWN0aXZlIj4KPGhlYWRlciBjbGFzcz0idG9wIj48ZGl2IGNsYXNzPSJicmFuZCI+PGgxPkNsaWVudHM8L2gxPjxwPtil2K/Yp9ix2Kkg2YXZhNmB2KfYqiDYp9mE2LLYqNin2KbZhjwvcD48L2Rpdj48YnV0dG9uIGNsYXNzPSJhZGQiIGlkPSJhZGRCdG4iPu+8iyDYstio2YjZhiDYrNiv2YrYrzwvYnV0dG9uPjwvaGVhZGVyPgo8aW5wdXQgaWQ9InNlYXJjaCIgY2xhc3M9InNlYXJjaCIgcGxhY2Vob2xkZXI9Itin2KjYrdirINio2KfYs9mFINin2YTYstio2YjZhi4uLiIgYXV0b2NvbXBsZXRlPSJvZmYiPgo8cCBjbGFzcz0iY291bnQiIGlkPSJjb3VudCI+MCDYstio2YjZhjwvcD48ZGl2IGNsYXNzPSJjYXJkcyIgaWQ9ImNhcmRzIj48L2Rpdj48L3NlY3Rpb24+CjxzZWN0aW9uIGlkPSJkZXRhaWwiIGNsYXNzPSJzY3JlZW4iPjxkaXYgY2xhc3M9InByb2ZpbGUtaGVhZCI+PGJ1dHRvbiBjbGFzcz0iYmFjayIgaWQ9ImJhY2tCdG4iPuKGkiDYp9mE2LnZiNiv2Kkg2KXZhNmJINin2YTYstio2KfYptmGPC9idXR0b24+PGgyPtmF2YTZgSDYp9mE2LLYqNmI2YY8L2gyPjwvZGl2PjxkaXYgaWQ9InByb2ZpbGUiPjwvZGl2Pjwvc2VjdGlvbj4KPC9tYWluPgo8ZGl2IGNsYXNzPSJtb2RhbC13cmFwIiBpZD0ibW9kYWxXcmFwIj48ZGl2IGNsYXNzPSJtb2RhbCI+PGgyIGlkPSJtb2RhbFRpdGxlIj7Ypdi22KfZgdipINiy2KjZiNmGPC9oMj48Zm9ybSBpZD0iY2xpZW50Rm9ybSI+PGRpdiBjbGFzcz0iZm9ybS1ncmlkIj4KPGRpdiBjbGFzcz0iZm9ybS1maWVsZCI+PGxhYmVsPtin2YTYtNmH2LEg2YjYp9mE2LPZhtipPC9sYWJlbD48aW5wdXQgaWQ9Im1vbnRoWWVhciIgcGxhY2Vob2xkZXI9IjEyLzIwMjYiIHJlcXVpcmVkPjwvZGl2Pgo8ZGl2IGNsYXNzPSJmb3JtLWZpZWxkIj48bGFiZWw+2KfZhNix2YLZhSDYp9mE2K7Yp9i1ICgzINij2LHZgtin2YUpPC9sYWJlbD48aW5wdXQgaWQ9InRocmVlRGlnaXRzIiBpbnB1dG1vZGU9Im51bWVyaWMiIG1heGxlbmd0aD0iMyIgcGxhY2Vob2xkZXI9IjEyNSIgcmVxdWlyZWQ+PC9kaXY+CjxkaXYgY2xhc3M9ImZvcm0tZmllbGQgZnVsbCI+PGxhYmVsPtin2YTZg9mE2YXYqSDYp9mE2YLYtdmK2LHYqTwvbGFiZWw+PGlucHV0IGlkPSJrZXl3b3JkIiBwbGFjZWhvbGRlcj0iRVNQQUdORSIgcmVxdWlyZWQ+PC9kaXY+CjxkaXYgY2xhc3M9ImZvcm0tZmllbGQgZnVsbCI+PGxhYmVsPtin2YTYp9iz2YUg2KjYp9mE2YHYsdmG2LPZitipPC9sYWJlbD48aW5wdXQgaWQ9ImZyZW5jaE5hbWUiIHBsYWNlaG9sZGVyPSJNT0hBTUVEIEFMQU9VSSIgcmVxdWlyZWQ+PC9kaXY+CjxkaXYgY2xhc3M9ImZvcm0tZmllbGQgZnVsbCI+PGxhYmVsPtin2YTYsdmC2YUgKDE2INix2YLZhdin2YspPC9sYWJlbD48aW5wdXQgaWQ9InNpeHRlZW4iIGlucHV0bW9kZT0ibnVtZXJpYyIgbWF4bGVuZ3RoPSIxNiIgcGxhY2Vob2xkZXI9IjEyMzQ1Njc4OTAxMjM0NTYiIHJlcXVpcmVkPjwvZGl2Pgo8ZGl2IGNsYXNzPSJmb3JtLWZpZWxkIGZ1bGwiPjxsYWJlbD7YsdmC2YUg2KfZhNmH2KfYqtmBPC9sYWJlbD48aW5wdXQgaWQ9InBob25lIiB0eXBlPSJ0ZWwiIHBsYWNlaG9sZGVyPSIrMjEyNjEyMzQ1Njc4IiByZXF1aXJlZD48L2Rpdj4KPC9kaXY+PGRpdiBjbGFzcz0ibW9kYWwtYWN0aW9ucyI+PGJ1dHRvbiBjbGFzcz0ic2F2ZSIgdHlwZT0ic3VibWl0Ij7YrdmB2Lgg2KfZhNiy2KjZiNmGPC9idXR0b24+PGJ1dHRvbiBjbGFzcz0iY2FuY2VsIiB0eXBlPSJidXR0b24iIGlkPSJjYW5jZWxCdG4iPtil2YTYutin2KE8L2J1dHRvbj48L2Rpdj48L2Zvcm0+PC9kaXY+PC9kaXY+CjxkaXYgY2xhc3M9InRvYXN0IiBpZD0idG9hc3QiPjwvZGl2Pgo8c2NyaXB0Pgpjb25zdCBEQj0nY2xpZW50cy1tYW5hZ2VyLWxvY2FsLXYxJyxTVE9SRT0nY2xpZW50cyc7bGV0IGRiLGNsaWVudHM9W10sY3VycmVudElkPW51bGwsZWRpdGluZ0lkPW51bGw7CmZ1bmN0aW9uIG9wZW5EQigpe3JldHVybiBuZXcgUHJvbWlzZSgocmVzLHJlaik9Pntjb25zdCBxPWluZGV4ZWREQi5vcGVuKERCLDEpO3Eub251cGdyYWRlbmVlZGVkPSgpPT5xLnJlc3VsdC5jcmVhdGVPYmplY3RTdG9yZShTVE9SRSx7a2V5UGF0aDonaWQnfSk7cS5vbnN1Y2Nlc3M9KCk9PntkYj1xLnJlc3VsdDtyZXMoKX07cS5vbmVycm9yPSgpPT5yZWoocS5lcnJvcil9KX0KZnVuY3Rpb24gYWxsKCl7cmV0dXJuIG5ldyBQcm9taXNlKChyZXMscmVqKT0+e2NvbnN0IHE9ZGIudHJhbnNhY3Rpb24oU1RPUkUpLm9iamVjdFN0b3JlKFNUT1JFKS5nZXRBbGwoKTtxLm9uc3VjY2Vzcz0oKT0+cmVzKHEucmVzdWx0fHxbXSk7cS5vbmVycm9yPSgpPT5yZWoocS5lcnJvcil9KX0KZnVuY3Rpb24gcHV0KGMpe3JldHVybiBuZXcgUHJvbWlzZSgocmVzLHJlaik9Pntjb25zdCBxPWRiLnRyYW5zYWN0aW9uKFNUT1JFLCdyZWFkd3JpdGUnKS5vYmplY3RTdG9yZShTVE9SRSkucHV0KGMpO3Eub25zdWNjZXNzPSgpPT5yZXMoKTtxLm9uZXJyb3I9KCk9PnJlaihxLmVycm9yKX0pfQpmdW5jdGlvbiBkZWwoaWQpe3JldHVybiBuZXcgUHJvbWlzZSgocmVzLHJlaik9Pntjb25zdCBxPWRiLnRyYW5zYWN0aW9uKFNUT1JFLCdyZWFkd3JpdGUnKS5vYmplY3RTdG9yZShTVE9SRSkuZGVsZXRlKGlkKTtxLm9uc3VjY2Vzcz0oKT0+cmVzKCk7cS5vbmVycm9yPSgpPT5yZWoocS5lcnJvcil9KX0KY29uc3QgJD1pZD0+ZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoaWQpO2Z1bmN0aW9uIGVzYyhzPScnKXtyZXR1cm4gU3RyaW5nKHMpLnJlcGxhY2UoL1smPD4iJ10vZyxjPT4oeycmJzonJmFtcDsnLCc8JzonJmx0OycsJz4nOicmZ3Q7JywnIic6JyZxdW90OycsIiciOicmIzM5Oyd9W2NdKSl9CmZ1bmN0aW9uIHRvYXN0KHMpeyQoJ3RvYXN0JykudGV4dENvbnRlbnQ9czskKCd0b2FzdCcpLmNsYXNzTGlzdC5hZGQoJ3Nob3cnKTtzZXRUaW1lb3V0KCgpPT4kKCd0b2FzdCcpLmNsYXNzTGlzdC5yZW1vdmUoJ3Nob3cnKSwxODAwKX0KYXN5bmMgZnVuY3Rpb24gcmVmcmVzaCgpe2NsaWVudHM9YXdhaXQgYWxsKCk7cmVuZGVyQ2FyZHMoKX0KZnVuY3Rpb24gcmVuZGVyQ2FyZHMoKXtjb25zdCBxPSQoJ3NlYXJjaCcpLnZhbHVlLnRyaW0oKS50b0xvd2VyQ2FzZSgpO2NvbnN0IGxpc3Q9Y2xpZW50cy5maWx0ZXIoYz0+Yy5uYW1lLnRvTG93ZXJDYXNlKCkuaW5jbHVkZXMocSkpOyQoJ2NvdW50JykudGV4dENvbnRlbnQ9YCR7bGlzdC5sZW5ndGh9INiy2KjZiNmGYDskKCdjYXJkcycpLmlubmVySFRNTD1saXN0Lmxlbmd0aD9saXN0LnNvcnQoKGEsYik9PmEubmFtZS5sb2NhbGVDb21wYXJlKGIubmFtZSkpLm1hcChjPT5gPGJ1dHRvbiBjbGFzcz0iY2xpZW50LWNhcmQiIGRhdGEtaWQ9IiR7Yy5pZH0iPjxzcGFuIGNsYXNzPSJhdmF0YXIiPuKZmTwvc3Bhbj48c3Ryb25nPiR7ZXNjKGMubmFtZSl9PC9zdHJvbmc+PC9idXR0b24+YCkuam9pbignJyk6JzxkaXYgY2xhc3M9ImVtcHR5Ij7ZhNinINmK2YjYrNivINiy2KjYp9im2YYg2KjYudivPGJyPtin2LbYuti3IMKr2LLYqNmI2YYg2KzYr9mK2K/CuyDZhNil2LbYp9mB2Kkg2KPZiNmEINiy2KjZiNmGPC9kaXY+Jztkb2N1bWVudC5xdWVyeVNlbGVjdG9yQWxsKCcuY2xpZW50LWNhcmQnKS5mb3JFYWNoKGI9PmIub25jbGljaz0oKT0+b3BlbkNsaWVudChiLmRhdGFzZXQuaWQpKX0KZnVuY3Rpb24gc2hvdyhpZCl7JCgnaG9tZScpLmNsYXNzTGlzdC50b2dnbGUoJ2FjdGl2ZScsaWQ9PT0naG9tZScpOyQoJ2RldGFpbCcpLmNsYXNzTGlzdC50b2dnbGUoJ2FjdGl2ZScsaWQ9PT0nZGV0YWlsJyl9CmZ1bmN0aW9uIG9wZW5DbGllbnQoaWQpe2N1cnJlbnRJZD1pZDtyZW5kZXJQcm9maWxlKCk7c2hvdygnZGV0YWlsJyl9CmZ1bmN0aW9uIHJvdyhsYWJlbCx2YWx1ZSxjb3B5PXRydWUpe3JldHVybiBgPGRpdiBjbGFzcz0iaW5mby1yb3ciPjxkaXYgY2xhc3M9ImluZm8tdGV4dCI+PGRpdiBjbGFzcz0iZmllbGQtbGFiZWwiPiR7bGFiZWx9PC9kaXY+PGRpdiBjbGFzcz0idmFsdWUiPiR7ZXNjKHZhbHVlKX08L2Rpdj48L2Rpdj4ke2NvcHk/YDxidXR0b24gY2xhc3M9ImNvcHkiIGRhdGEtY29weT0iJHtlbmNvZGVVUklDb21wb25lbnQodmFsdWUpfSI+4paiIENvcHk8L2J1dHRvbj5gOicnfTwvZGl2PmB9CmZ1bmN0aW9uIHJlbmRlclByb2ZpbGUoKXtjb25zdCBjPWNsaWVudHMuZmluZCh4PT54LmlkPT09Y3VycmVudElkKTtpZighYylyZXR1cm47JCgncHJvZmlsZScpLmlubmVySFRNTD1gPGRpdiBjbGFzcz0icGFuZWwiPjxkaXYgY2xhc3M9InRvcGRhdGEiPjxkaXY+PGRpdiBjbGFzcz0iZmllbGQtbGFiZWwiPtin2YTYtNmH2LEg2YjYp9mE2LPZhtipPC9kaXY+PGRpdiBjbGFzcz0iZmllbGQtdmFsdWUiPiR7ZXNjKGMubW9udGhZZWFyKX08L2Rpdj48L2Rpdj48ZGl2PjxkaXYgY2xhc3M9ImZpZWxkLWxhYmVsIj7Yp9mE2LHZgtmFINin2YTYrtin2LU8L2Rpdj48ZGl2IGNsYXNzPSJmaWVsZC12YWx1ZSI+JHtlc2MoYy50aHJlZURpZ2l0cyl9PC9kaXY+PC9kaXY+PC9kaXY+PGRpdiBjbGFzcz0ia2V5d29yZCI+JHtlc2MoYy5rZXl3b3JkKX08L2Rpdj48L2Rpdj48ZGl2IGNsYXNzPSJwYW5lbCI+JHtyb3coJ9in2YTYp9iz2YUg2KjYp9mE2YHYsdmG2LPZitipJyxjLm5hbWUpfSR7cm93KCfYp9mE2LHZgtmFICgxNiDYsdmC2YXYp9mLKScsYy5udW1iZXIxNil9PGRpdiBjbGFzcz0iaW5mby1yb3ciPjxkaXYgY2xhc3M9ImluZm8tdGV4dCI+PGRpdiBjbGFzcz0iZmllbGQtbGFiZWwiPtix2YLZhSDYp9mE2YfYp9iq2YE8L2Rpdj48ZGl2IGNsYXNzPSJ2YWx1ZSI+JHtlc2MoYy5waG9uZSl9PC9kaXY+PC9kaXY+PGEgY2xhc3M9ImNhbGwiIGhyZWY9InRlbDoke2VuY29kZVVSSUNvbXBvbmVudChjLnBob25lLnJlcGxhY2UoL1teK1xcZF0vZywnJykpfSI+4piOINin2KrYtdin2YQ8L2E+PC9kaXY+PC9kaXY+PGRpdiBjbGFzcz0iYWN0aW9ucyI+PGJ1dHRvbiBjbGFzcz0ic2Vjb25kYXJ5IiBpZD0iZWRpdEJ0biI+4pyOINiq2LnYr9mK2YQg2KfZhNmF2LnZhNmI2YXYp9iqPC9idXR0b24+PGJ1dHRvbiBjbGFzcz0iZGFuZ2VyIiBpZD0iZGVsZXRlQnRuIj7Yrdiw2YEg2KfZhNiy2KjZiNmGPC9idXR0b24+PC9kaXY+YDsKZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgnW2RhdGEtY29weV0nKS5mb3JFYWNoKGI9PmIub25jbGljaz0oKT0+e2NvbnN0IHY9ZGVjb2RlVVJJQ29tcG9uZW50KGIuZGF0YXNldC5jb3B5KTtpZih3aW5kb3cuQW5kcm9pZCYmQW5kcm9pZC5jb3B5VGV4dCl7QW5kcm9pZC5jb3B5VGV4dCh2KTt0b2FzdCgn2KrZhSDYp9mE2YbYs9iuJyl9ZWxzZXtuYXZpZ2F0b3IuY2xpcGJvYXJkLndyaXRlVGV4dCh2KS50aGVuKCgpPT50b2FzdCgn2KrZhSDYp9mE2YbYs9iuJykpLmNhdGNoKCgpPT50b2FzdCgn2KrYudiw2LEg2KfZhNmG2LPYricpKX19KTsKJCgnZWRpdEJ0bicpLm9uY2xpY2s9KCk9Pm9wZW5Gb3JtKGMpOyQoJ2RlbGV0ZUJ0bicpLm9uY2xpY2s9YXN5bmMoKT0+e2lmKGNvbmZpcm0oJ9mH2YQg2KrYsdmK2K8g2K3YsNmBINmF2YTZgSDZh9iw2Kcg2KfZhNiy2KjZiNmG2J8nKSl7YXdhaXQgZGVsKGMuaWQpO2F3YWl0IHJlZnJlc2goKTtzaG93KCdob21lJyk7dG9hc3QoJ9iq2YUg2K3YsNmBINin2YTYstio2YjZhicpfX19CmZ1bmN0aW9uIG9wZW5Gb3JtKGM9bnVsbCl7ZWRpdGluZ0lkPWM/LmlkfHxudWxsOyQoJ21vZGFsVGl0bGUnKS50ZXh0Q29udGVudD1jPyfYqti52K/ZitmEINio2YrYp9mG2KfYqiDYp9mE2LLYqNmI2YYnOifYpdi22KfZgdipINiy2KjZiNmGINis2K/ZitivJzskKCdtb250aFllYXInKS52YWx1ZT1jPy5tb250aFllYXJ8fCcnOyQoJ3RocmVlRGlnaXRzJykudmFsdWU9Yz8udGhyZWVEaWdpdHN8fCcnOyQoJ2tleXdvcmQnKS52YWx1ZT1jPy5rZXl3b3JkfHwnJzskKCdmcmVuY2hOYW1lJykudmFsdWU9Yz8ubmFtZXx8Jyc7JCgnc2l4dGVlbicpLnZhbHVlPWM/Lm51bWJlcjE2fHwnJzskKCdwaG9uZScpLnZhbHVlPWM/LnBob25lfHwnJzskKCdtb2RhbFdyYXAnKS5jbGFzc0xpc3QuYWRkKCdvcGVuJyl9CmZ1bmN0aW9uIGNsb3NlRm9ybSgpeyQoJ21vZGFsV3JhcCcpLmNsYXNzTGlzdC5yZW1vdmUoJ29wZW4nKX0KJCgnY2xpZW50Rm9ybScpLm9uc3VibWl0PWFzeW5jIGU9PntlLnByZXZlbnREZWZhdWx0KCk7Y29uc3QgbmFtZT0kKCdmcmVuY2hOYW1lJykudmFsdWUudHJpbSgpLG51bT0kKCdzaXh0ZWVuJykudmFsdWUucmVwbGFjZSgvXFxzL2csJycpO2lmKCEvXlxcZHsxNn0kLy50ZXN0KG51bSkpe3RvYXN0KCfZitis2Kgg2KXYr9iu2KfZhCAxNiDYsdmC2YXYp9mLINio2KfZhNi22KjYtycpO3JldHVybn1jb25zdCBvbGQ9Y2xpZW50cy5maW5kKHg9PnguaWQ9PT1lZGl0aW5nSWQpO2NvbnN0IGM9e2lkOmVkaXRpbmdJZHx8Y3J5cHRvLnJhbmRvbVVVSUQoKSxtb250aFllYXI6JCgnbW9udGhZZWFyJykudmFsdWUudHJpbSgpLHRocmVlRGlnaXRzOiQoJ3RocmVlRGlnaXRzJykudmFsdWUudHJpbSgpLGtleXdvcmQ6JCgna2V5d29yZCcpLnZhbHVlLnRyaW0oKSxuYW1lLG51bWJlcjE2Om51bSxwaG9uZTokKCdwaG9uZScpLnZhbHVlLnRyaW0oKX07aWYoIS9eXFxkezN9JC8udGVzdChjLnRocmVlRGlnaXRzKSl7dG9hc3QoJ9in2YTYsdmC2YUg2KfZhNiu2KfYtSDZitis2Kgg2KPZhiDZitiq2YPZiNmGINmF2YYgMyDYo9ix2YLYp9mFJyk7cmV0dXJufWF3YWl0IHB1dChjKTthd2FpdCByZWZyZXNoKCk7Y2xvc2VGb3JtKCk7aWYoZWRpdGluZ0lkKXJlbmRlclByb2ZpbGUoKTtlbHNlIG9wZW5DbGllbnQoYy5pZCk7dG9hc3QoJ9iq2YUg2K3Zgdi4INio2YrYp9mG2KfYqiDYp9mE2LLYqNmI2YYnKX07CiQoJ2FkZEJ0bicpLm9uY2xpY2s9KCk9Pm9wZW5Gb3JtKCk7JCgnY2FuY2VsQnRuJykub25jbGljaz1jbG9zZUZvcm07JCgnYmFja0J0bicpLm9uY2xpY2s9KCk9PnNob3coJ2hvbWUnKTskKCdzZWFyY2gnKS5vbmlucHV0PXJlbmRlckNhcmRzOwokKCdzaXh0ZWVuJykuYWRkRXZlbnRMaXN0ZW5lcignaW5wdXQnLGU9PmUudGFyZ2V0LnZhbHVlPWUudGFyZ2V0LnZhbHVlLnJlcGxhY2UoL1xcRC9nLCcnKS5zbGljZSgwLDE2KSk7JCgndGhyZWVEaWdpdHMnKS5hZGRFdmVudExpc3RlbmVyKCdpbnB1dCcsZT0+ZS50YXJnZXQudmFsdWU9ZS50YXJnZXQudmFsdWUucmVwbGFjZSgvXFxEL2csJycpLnNsaWNlKDAsMykpOwooYXN5bmMoKT0+e3RyeXthd2FpdCBvcGVuREIoKTthd2FpdCByZWZyZXNoKCl9Y2F0Y2goZSl7YWxlcnQoJ9iq2LnYsNixINiq2LTYutmK2YQg2YLYp9i52K/YqSDYp9mE2KjZitin2YbYp9iqLicpfX0pKCk7Cjwvc2NyaXB0PjwvYm9keT48L2h0bWw+' | base64 -d > app/src/main/assets/index.html
+
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clients-manager-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
